@@ -1,4 +1,10 @@
-export const TMDB_API_KEY = "cfe422613b250f702980a3bbf9e90716";
+// Server code (getServerSideProps) uses TMDB_API_KEY, which never reaches the
+// browser. Pages also call TMDB from the browser, so they need a key that is
+// inlined into the bundle: NEXT_PUBLIC_TMDB_API_KEY. That one is public by design.
+export const TMDB_API_KEY =
+  (typeof window === "undefined" ? process.env.TMDB_API_KEY : undefined) ??
+  process.env.NEXT_PUBLIC_TMDB_API_KEY ??
+  "";
 const TMDB_BASE = "https://api.themoviedb.org/3";
 const IMAGE_BASE = "https://image.tmdb.org/t/p";
 
@@ -39,11 +45,21 @@ export async function tmdb<T = any>(
   return res.json();
 }
 
-// For getStaticProps: only a real 404 becomes a (briefly cached) not-found page.
-// Anything else (rate limit, 5xx, network) is rethrown so ISR keeps serving the
-// last good page instead of caching a 404 until the next deploy.
-export function notFoundOrThrow(error: unknown) {
-  if ((error as { status?: number })?.status === 404) return { notFound: true as const, revalidate: 60 * 60 };
+// Detail pages render on demand and are cached in Vercel's CDN by this header,
+// not by ISR, so a crawled ID costs one function run per cache miss and no
+// ISR write. Serve stale for a week while refreshing in the background.
+export const DETAIL_CACHE = "public, s-maxage=86400, stale-while-revalidate=604800";
+const NOT_FOUND_CACHE = "public, s-maxage=86400";
+
+// For getServerSideProps: only a real 404 (TMDB answers 404 for made-up ids too)
+// becomes a cached not-found page. Anything else (rate limit, 5xx, network)
+// is rethrown uncached, so the next request tries again.
+export function notFoundOrThrow(error: unknown, res: { setHeader(name: string, value: string): unknown }) {
+  const status = (error as { status?: number })?.status;
+  if (status === 404) {
+    res.setHeader("Cache-Control", NOT_FOUND_CACHE);
+    return { notFound: true as const };
+  }
   throw error;
 }
 
@@ -118,7 +134,7 @@ export function slimItems(items: MediaItem[], withOverview = false): MediaItem[]
 
 // Detail pages append images, videos, credits and recommendations, but only
 // render a logo, a trailer, 20 cast members, the directors and card fields.
-// The full responses can be 100KB+ of ISR payload (e.g. hundreds of backdrops).
+// The full responses can be 100KB+ of page props (e.g. hundreds of backdrops).
 export function trimDetail(data: MediaItem): MediaItem {
   const logos: TmdbLogo[] = data.images?.logos ?? [];
   const logo = logos.find((l) => l.iso_639_1 === "en") ?? logos[0];
