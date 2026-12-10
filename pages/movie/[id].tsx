@@ -1,3 +1,4 @@
+import type { GetServerSideProps } from "next";
 import Head from "next/head";
 import React from "react";
 import { useDispatch } from "react-redux";
@@ -6,7 +7,7 @@ import MediaRow, { RowShell } from "../../components/media/MediaRow";
 import PersonCard from "../../components/media/PersonCard";
 import { SetContinueWatching } from "../../redux/actions/tvShowAction";
 import EmbedPlayer from "../../components/player/EmbedPlayer";
-import { MediaItem, getTitle, imageUrl, notFoundOrThrow, tmdb, trimDetail } from "../../lib/tmdb";
+import { MediaItem, getTitle, imageUrl, DETAIL_CACHE, notFoundOrThrow, tmdb, trimDetail } from "../../lib/tmdb";
 import { isAnime } from "../../utils/video-sources";
 
 export default function MovieEpisode({ resp: data }: { resp: MediaItem }) {
@@ -62,22 +63,21 @@ export default function MovieEpisode({ resp: data }: { resp: MediaItem }) {
   );
 }
 
-export async function getStaticPaths() {
-  return { paths: [], fallback: "blocking" };
-}
-
-export const getStaticProps = async (context: any) => {
+export const getServerSideProps: GetServerSideProps = async ({ params, res }) => {
+  const id = String(params?.id);
   try {
-    const resp = await tmdb<MediaItem>(`/movie/${context.params.id}`, {
+    const movie = await tmdb<MediaItem>(`/movie/${id}`, {
       append_to_response: "credits,recommendations,videos,images",
       include_image_language: "en,null",
     });
+    // Cached in the CDN (not ISR): see DETAIL_CACHE
+    res.setHeader("Cache-Control", DETAIL_CACHE);
     // TMDB also resolves ids like "550-fight-club"; send those to the canonical URL
-    if (String(resp.id) !== context.params.id) {
-      return { redirect: { destination: `/movie/${resp.id}`, permanent: true } };
+    if (String(movie.id) !== id) {
+      return { redirect: { destination: `/movie/${movie.id}`, permanent: true } };
     }
-    return { props: { resp: trimDetail(resp) }, revalidate: 60 * 60 * 24 };
+    return { props: { resp: trimDetail(movie) } };
   } catch (error) {
-    return notFoundOrThrow(error);
+    return notFoundOrThrow(error, res);
   }
 };

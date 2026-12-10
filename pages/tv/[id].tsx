@@ -1,3 +1,4 @@
+import type { GetServerSideProps } from "next";
 import Head from "next/head";
 import React, { useEffect, useState } from "react";
 import { FaPlay } from "react-icons/fa";
@@ -9,7 +10,7 @@ import PersonCard from "../../components/media/PersonCard";
 import { SetContinueWatching, SetCurrentState } from "../../redux/actions/tvShowAction";
 import EmbedPlayer from "../../components/player/EmbedPlayer";
 import { usePersistedState } from "../../hooks/usePersistedState";
-import { MediaItem, formatRuntime, getTitle, imageUrl, notFoundOrThrow, tmdb, trimDetail } from "../../lib/tmdb";
+import { MediaItem, formatRuntime, getTitle, imageUrl, DETAIL_CACHE, notFoundOrThrow, tmdb, trimDetail } from "../../lib/tmdb";
 import { isAnime } from "../../utils/video-sources";
 
 interface Episode {
@@ -257,23 +258,22 @@ function TvEpisode({ res: data }: { res: MediaItem }) {
   );
 }
 
-export async function getStaticPaths() {
-  return { paths: [], fallback: "blocking" };
-}
-
-export const getStaticProps = async (context: any) => {
+export const getServerSideProps: GetServerSideProps = async ({ params, res }) => {
+  const id = String(params?.id);
   try {
-    const res = await tmdb<MediaItem>(`/tv/${context.params.id}`, {
+    const show = await tmdb<MediaItem>(`/tv/${id}`, {
       append_to_response: "credits,recommendations,videos,images",
       include_image_language: "en,null",
     });
+    // Cached in the CDN (not ISR): see DETAIL_CACHE
+    res.setHeader("Cache-Control", DETAIL_CACHE);
     // TMDB also resolves ids like "1399-game-of-thrones"; send those to the canonical URL
-    if (String(res.id) !== context.params.id) {
-      return { redirect: { destination: `/tv/${res.id}`, permanent: true } };
+    if (String(show.id) !== id) {
+      return { redirect: { destination: `/tv/${show.id}`, permanent: true } };
     }
-    return { props: { res: trimDetail(res) }, revalidate: 60 * 60 * 24 };
+    return { props: { res: trimDetail(show) } };
   } catch (error) {
-    return notFoundOrThrow(error);
+    return notFoundOrThrow(error, res);
   }
 };
 
