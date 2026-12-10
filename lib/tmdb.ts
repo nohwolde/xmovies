@@ -47,13 +47,15 @@ export async function tmdb<T = any>(
 
 // Detail pages render on demand and are cached in Vercel's CDN by this header,
 // not by ISR, so a crawled ID costs one function run per cache miss and no
-// ISR write. Serve stale for a week while refreshing in the background.
-export const DETAIL_CACHE = "public, s-maxage=86400, stale-while-revalidate=604800";
+// ISR write. Serve stale for a week while refreshing in the background, and
+// keep serving the stale copy for a day if TMDB errors during that refresh.
+export const DETAIL_CACHE = "public, s-maxage=86400, stale-while-revalidate=604800, stale-if-error=86400";
 const NOT_FOUND_CACHE = "public, s-maxage=86400";
 
 // For getServerSideProps: only a real 404 (TMDB answers 404 for made-up ids too)
-// becomes a cached not-found page. Anything else (rate limit, 5xx, network)
-// is rethrown uncached, so the next request tries again.
+// becomes a not-found page cached for a day. Anything else (rate limit, 5xx,
+// network) is rethrown as a 500. Vercel's CDN never caches a 500, but pages
+// already cached keep serving through it (stale-if-error in DETAIL_CACHE).
 export function notFoundOrThrow(error: unknown, res: { setHeader(name: string, value: string): unknown }) {
   const status = (error as { status?: number })?.status;
   if (status === 404) {
